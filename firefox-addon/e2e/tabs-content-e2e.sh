@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT=$PWD
+if [[ ! -f "$REPO_ROOT/firefox-addon/manifest.json" ]]; then
+  echo "Run this script from the repository root." >&2
+  exit 2
+fi
+
+: "${TMPDIR:?Set TMPDIR to a scratch directory}"
+: "${MOZEIDON_NATIVE_APP:?Set MOZEIDON_NATIVE_APP to the native host built for this branch}"
+if [[ "$MOZEIDON_NATIVE_APP" != /* || ! -x "$MOZEIDON_NATIVE_APP" ]]; then
+  echo "MOZEIDON_NATIVE_APP must be an absolute path to an executable." >&2
+  exit 2
+fi
+
+for tool in curl go jq npm python3 setsid tar unzip; do
+  command -v "$tool" >/dev/null || {
+    echo "Required command not found: $tool" >&2
+    exit 2
+  }
+done
+
+SCRATCH_DIR="$TMPDIR/mozeidon-tabs-content-e2e-$$"
+mkdir -m 700 "$SCRATCH_DIR"
+WEB_EXT_PID=
+HTTP_PID=
+
+cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  if [[ -n "$WEB_EXT_PID" ]]; then
+    kill -TERM -- "-$WEB_EXT_PID" 2>/dev/null || true
+    wait "$WEB_EXT_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$HTTP_PID" ]]; then
+    kill -TERM -- "-$HTTP_PID" 2>/dev/null || true
+    wait "$HTTP_PID" 2>/dev/null || true
+  fi
+  rm -rf "$SCRATCH_DIR"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+HOME="$SCRATCH_DIR/home"
+XDG_CONFIG_HOME="$SCRATCH_DIR/config"
+XDG_RUNTIME_DIR="$SCRATCH_DIR/runtime"
+TMPDIR="$SCRATCH_DIR"
+GOCACHE="$SCRATCH_DIR/go-cache"
+export HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR TMPDIR GOCACHE
+mkdir -m 700 -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+
+HOST_MANIFEST_DIR="$HOME/.mozilla/native-messaging-hosts"
+mkdir -m 700 -p "$HOST_MANIFEST_DIR"
+jq -n --arg path "$MOZEIDON_NATIVE_APP" '{name:"mozeidon",description:"Scratch native messaging host for tabs-content E2E",path:$path,type:"stdio",allowed_extensions:["mozeidon-addon@egovelox.com"]}' > "$HOST_MANIFEST_DIR/mozeidon.json"
+jq -e --arg path "$MOZEIDON_NATIVE_APP" '.name == "mozeidon" and .path == $path and .allowed_extensions == ["mozeidon-addon@egovelox.com"]' "$HOST_MANIFEST_DIR/mozeidon.json" >/dev/null
+
+GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off go -C "$REPO_ROOT/cli" build -o "$SCRATCH_DIR/mozeidon" .
+
+FIREFOX_URL='https://download.mozilla.org/?product=firefox-latest&os=linux64&lang=en-US'
+printf 'Firefox download URL: %s\n' "$FIREFOX_URL"
+curl --fail --location --silent --show-error --output "$SCRATCH_DIR/firefox.tarball" --write-out '%{url_effective}\n' "$FIREFOX_URL" > "$SCRATCH_DIR/firefox-resolved-url.txt"
+printf 'Firefox resolved URL: '
+cat "$SCRATCH_DIR/firefox-resolved-url.txt"
+tar -xJf "$SCRATCH_DIR/firefox.tarball" -C "$SCRATCH_DIR"
+FIREFOX_BIN="$SCRATCH_DIR/firefox/firefox"
+awk -F= '$1 == "Version" { print $2 }' "$SCRATCH_DIR/firefox/application.ini" > "$SCRATCH_DIR/firefox-version.txt"
+read -r FIREFOX_VERSION < "$SCRATCH_DIR/firefox-version.txt"
+printf 'Firefox version: %s\n' "$FIREFOX_VERSION"
+
+npm install --prefix "$SCRATCH_DIR/web-ext" --no-audit --no-fund web-ext@10
+ADDON_DIR="$SCRATCH_DIR/addon"
+mkdir "$ADDON_DIR"
+unzip -q "$REPO_ROOT/firefox-addon/dist/mozeidon-firefox-4.1.xpi" -d "$ADDON_DIR"
+
+PORT=$((40000 + $$ % 20000))
+PAGE_URL="http://127.0.0.1:$PORT/tabs-content.html"
+setsid python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$REPO_ROOT/firefox-addon/e2e" > "$SCRATCH_DIR/http.log" 2>&1 &
+HTTP_PID=$!
+for attempt in {1..20}; do
+  if curl --fail --silent "$PAGE_URL" >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+if ! curl --fail --silent "$PAGE_URL" >/dev/null; then
+  echo "The loopback fixture server did not start." >&2
+  exit 1
+fi
+setsid "$SCRATCH_DIR/web-ext/node_modules/.bin/web-ext" run \
+  --source-dir "$ADDON_DIR" \
+  --firefox "$FIREFOX_BIN" \
+  --firefox-profile "$SCRATCH_DIR/firefox-profile" \
+  --profile-create-if-missing \
+  --start-url "$PAGE_URL" \
+  --no-reload \
+  --no-input \
+  --arg=-headless \
+  --arg=-no-remote \
+  --pref app.update.enabled=false \
+  --pref browser.shell.checkDefaultBrowser=false \
+  --pref datareporting.healthreport.uploadEnabled=false \
+  --pref toolkit.telemetry.enabled=false \
+  > "$SCRATCH_DIR/web-ext.log" 2>&1 &
+WEB_EXT_PID=$!
+
+PROFILE_DIR="$XDG_CONFIG_HOME/mozeidon_profiles"
+for attempt in {1..60}; do
+  shopt -s nullglob
+  profile_records=("$PROFILE_DIR"/*.json)
+  shopt -u nullglob
+  if [[ ${#profile_records[@]} -eq 1 ]]; then
+    break
+  fi
+  sleep 1
+done
+
+if [[ ${#profile_records[@]} -ne 1 ]]; then
+  cat "$SCRATCH_DIR/web-ext.log" >&2
+  echo "Expected one profile record under the scratch XDG_CONFIG_HOME." >&2
+  exit 1
+fi
+
+jq -r '.profileId' "${profile_records[0]}" > "$SCRATCH_DIR/profile-id.txt"
+jq -r '.ipcName' "${profile_records[0]}" > "$SCRATCH_DIR/ipc-name.txt"
+read -r PROFILE_ID < "$SCRATCH_DIR/profile-id.txt"
+read -r IPC_NAME < "$SCRATCH_DIR/ipc-name.txt"
+IPC_SOCKET="/tmp/$IPC_NAME.sock"
+if [[ -z "$PROFILE_ID" || -z "$IPC_NAME" || ! -S "$IPC_SOCKET" ]]; then
+  echo "Scratch profile record or its IPC socket is missing." >&2
+  exit 1
+fi
+
+printf 'Isolation proof: HOME=%s\nXDG_CONFIG_HOME=%s\nprofileId=%s\nipcName=%s\nsocket=%s\n' \
+  "$HOME" "$XDG_CONFIG_HOME" "$PROFILE_ID" "$IPC_NAME" "$IPC_SOCKET"
+printf 'The CLI will use only this scratch profile via --profile-id.\n'
+
+"$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID" tabs get --with-windows > "$SCRATCH_DIR/tabs.json"
+jq -e --arg url "$PAGE_URL" '[.data[] | select(.url == $url)] | length == 1' "$SCRATCH_DIR/tabs.json" >/dev/null
+jq -r --arg url "$PAGE_URL" '.data[] | select(.url == $url) | "\(.windowId):\(.id)"' "$SCRATCH_DIR/tabs.json" > "$SCRATCH_DIR/window-tab.txt"
+read -r WINDOW_TAB < "$SCRATCH_DIR/window-tab.txt"
+"$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID" tabs content "$WINDOW_TAB" --format text

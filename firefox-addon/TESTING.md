@@ -37,3 +37,28 @@ it with no extra setup.
   and entangles your account.
 - **Never "Set as default browser"** for a test profile — on Linux this can generate stray
   `.desktop` handler files that linger.
+
+## Hermetic `tabs content` end-to-end test
+
+From the repository root, run `firefox-addon/e2e/tabs-content-e2e.sh` with `TMPDIR` set to
+scratch storage and `MOZEIDON_NATIVE_APP` set to an absolute path for the native messaging
+host executable built for this `tabs-content` work. This repository contains the CLI and
+add-on; the native messaging host is a separate component, so the script requires its path
+and never falls back to a globally registered host. For example:
+
+```bash
+MOZEIDON_NATIVE_APP=/absolute/path/to/mozeidon-native-app ./firefox-addon/e2e/tabs-content-e2e.sh
+```
+
+The script builds the CLI from this checkout, downloads the current official Mozilla Linux
+Firefox tarball, installs `web-ext` into scratch, and temporarily loads the contents of the
+built `firefox-addon/dist/mozeidon-firefox-4.1.xpi`. Firefox runs headless with a temporary
+profile and a scratch `HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR`. The only page served
+is `firefox-addon/e2e/tabs-content.html`, bound to `127.0.0.1`.
+
+Before invoking the CLI, the script requires exactly one native-host profile record under
+the scratch `XDG_CONFIG_HOME`, reads its `profileId` and `ipcName`, and checks that
+`/tmp/<ipcName>.sock` exists. It passes that `profileId` explicitly to both CLI calls. This
+is necessary because the IPC socket itself is in `/tmp`; the profile record and explicit
+profile ID bind the CLI to the scratch Firefox instance. The script terminates the Firefox
+and fixture-server process groups and removes its scratch tree on exit.
