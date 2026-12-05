@@ -18,8 +18,9 @@ module.exports = {
   },
   module: {
     rules: [
-      { 
+      {
         test: /\.tsx?$/,
+        exclude: /\.test\.ts$/,
         loader: "ts-loader"
       }
     ]

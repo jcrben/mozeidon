@@ -187,6 +187,26 @@ mozeidon tabs get -t '{{range .Items}}{{.Title}}: {{.Url}}{{"\n"}}{{end}}'
 
 ---
 
+### `tabs content`
+
+Read the rendered text from a tab's `<main>` element (or the page body when no `<main>` exists), without activating or reloading it. Use `--format html` to return `document.documentElement.outerHTML` in the `text` field.
+
+**Usage:**
+```bash
+mozeidon tabs content <windowId>:<tabId> [--format text|html]
+```
+
+**Output:** a JSON object with `title`, `url`, and `text`.
+
+```bash
+mozeidon tabs content 1:100
+mozeidon tabs content 1:100 --format html
+```
+
+This feature is available for HTTP and HTTPS pages. The Firefox add-on requests access to `http://*/*` and `https://*/*`; Chrome additionally requests the `scripting` permission. Restricted browser pages, PDF viewers, and discarded tabs return an error.
+
+---
+
 ### `tabs switch`
 
 Switch to a given tab by ID.

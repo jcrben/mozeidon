@@ -23,6 +23,7 @@ All the code is available here as open-source. You can be sure that :
 
 Using the ``mozeidon`` CLI (see [CLI reference](CLI_REFERENCE.md)), you can : 
 - list all currently opened tabs
+- read a tab's rendered text or HTML without activating or reloading it
 - list recently-closed tabs
 - switch to a currently opened tab
 - open a new tab (empty tab or with target url)
@@ -214,6 +215,13 @@ mozeidon bookmarks -m 10 --go-template '{{range .Items}}{{.Title}} {{.Url}}{{"\n
 # get opened tabs, with 📌 icon if pinned
 
 mozeidon tabs get --go-template '{{range .Items}}{{.WindowId}}:{{.Id}} {{.Url}} {{if .Pinned}}📌{{else}}🦊{{end}} {{"\\u001b[38;5;109m"}} {{.Domain}}{{"\\033[0m"}} {{.Title}}{{"\n"}}{{end}}'
+```
+
+Read a tab's rendered text, or the full document HTML:
+
+```bash
+mozeidon tabs content 1:100
+mozeidon tabs content 1:100 --format html
 ```
 
 ### Customized tabs output with a pipe into ``fzf``
