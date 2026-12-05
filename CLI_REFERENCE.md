@@ -203,7 +203,42 @@ mozeidon tabs content 1:100
 mozeidon tabs content 1:100 --format html
 ```
 
-This feature is available for HTTP and HTTPS pages. The Firefox add-on requests access to `http://*/*` and `https://*/*`; Chrome additionally requests the `scripting` permission. Restricted browser pages, PDF viewers, and discarded tabs return an error.
+This feature is available for HTTP and HTTPS pages. The Firefox add-on requests `<all_urls>` because Firefox's `tabs.captureTab()` API requires it; Chrome additionally requests the `scripting` permission. Restricted browser pages, PDF viewers, and discarded tabs return an error.
+
+---
+
+### `tabs load`
+
+Load a discarded tab without activating it. Loaded tabs are left alone.
+
+**Usage:**
+```bash
+mozeidon tabs load <windowId>:<tabId> [--wait] [--timeout duration]
+```
+
+`--wait` waits for Firefox to report `status: complete`. `--timeout` sets the maximum wait (default `30s`); a timeout is an error.
+
+```bash
+mozeidon tabs load 1:100
+mozeidon tabs load 1:100 --wait --timeout 45s
+```
+
+---
+
+### `tabs screenshot`
+
+Save a tab screenshot as a PNG without activating the tab.
+
+**Usage:**
+```bash
+mozeidon tabs screenshot <windowId>:<tabId> --out <file.png>
+```
+
+The command requires `--out`. It checks that Firefox returned a decodable, nonblank PNG before writing the file. If Firefox cannot capture a tab, or returns a uniform image for an inactive tab, the command fails with an error and writes no file.
+
+```bash
+mozeidon tabs screenshot 1:100 --out /tmp/tab.png
+```
 
 ---
 

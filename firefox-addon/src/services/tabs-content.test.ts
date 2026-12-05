@@ -2,14 +2,46 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Port } from "../models/port"
 import { handler } from "../handler"
 
-const { getTab, executeScript } = vi.hoisted(() => ({
+const {
+  getTab,
+  executeScript,
+  reload,
+  captureTab,
+  tabState,
+  updatedListeners,
+  addUpdatedListener,
+  removeUpdatedListener,
+} = vi.hoisted(() => ({
   getTab: vi.fn(),
   executeScript: vi.fn(),
+  reload: vi.fn(),
+  captureTab: vi.fn(),
+  tabState: { current: {} as any },
+  updatedListeners: [] as Array<(tabId: number, changeInfo: any) => void>,
+  addUpdatedListener: vi.fn(
+    (listener: (tabId: number, changeInfo: any) => void) => {
+      updatedListeners.push(listener)
+    }
+  ),
+  removeUpdatedListener: vi.fn(
+    (listener: (tabId: number, changeInfo: any) => void) => {
+      const index = updatedListeners.indexOf(listener)
+      if (index >= 0) updatedListeners.splice(index, 1)
+    }
+  ),
 }))
 
 vi.mock("webextension-polyfill", () => ({
   default: {
-    tabs: { get: getTab },
+    tabs: {
+      get: getTab,
+      reload,
+      captureTab,
+      onUpdated: {
+        addListener: addUpdatedListener,
+        removeListener: removeUpdatedListener,
+      },
+    },
     scripting: { executeScript },
   },
 }))
@@ -36,11 +68,26 @@ describe("getTabContent", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    getTab.mockResolvedValue({
+    updatedListeners.splice(0)
+    tabState.current = {
       id: 34,
       windowId: 12,
       url: "https://example.test/",
       discarded: false,
+      active: false,
+      status: "complete",
+    }
+    getTab.mockImplementation(async () => ({ ...tabState.current }))
+    reload.mockImplementation(async (tabId: number) => {
+      tabState.current.discarded = false
+      tabState.current.status = "loading"
+      for (const listener of [...updatedListeners]) {
+        listener(tabId, { status: "loading" })
+      }
+      tabState.current.status = "complete"
+      for (const listener of [...updatedListeners]) {
+        listener(tabId, { status: "complete" })
+      }
     })
     executeScript.mockResolvedValue([
       {
@@ -126,12 +173,7 @@ describe("getTabContent", () => {
   })
 
   it("fails on discarded tabs without activating or reloading them", async () => {
-    getTab.mockResolvedValue({
-      id: 34,
-      windowId: 12,
-      url: "https://example.test/",
-      discarded: true,
-    })
+    tabState.current.discarded = true
 
     await getTabContent(port, {
       command: "get-tab-content" as any,
@@ -141,6 +183,84 @@ describe("getTabContent", () => {
     expect(executeScript).not.toHaveBeenCalled()
     expect(port.postMessage).toHaveBeenCalledWith({
       data: "[Error] cannot read content from a discarded or unloaded tab",
+    })
+  })
+
+  it("reloads a discarded tab and waits for complete without activating it", async () => {
+    tabState.current.discarded = true
+
+    await handler(port, {
+      command: "load-tab" as any,
+      args: "12:34:true:1000",
+    })
+
+    expect(reload).toHaveBeenCalledWith(34)
+    expect(updatedListeners).toHaveLength(0)
+    expect(tabState.current.active).toBe(false)
+    expect(port.postMessage).toHaveBeenCalledWith({
+      data: {
+        id: 34,
+        windowId: 12,
+        discarded: false,
+        status: "complete",
+        active: false,
+      },
+    })
+  })
+
+  it("returns a timeout error when a discarded tab never completes", async () => {
+    vi.useFakeTimers()
+    reload.mockResolvedValue(undefined)
+    tabState.current.discarded = true
+
+    const pending = handler(port, {
+      command: "load-tab" as any,
+      args: "12:34:true:5",
+    })
+    await vi.runAllTimersAsync()
+    await pending
+
+    expect(port.postMessage).toHaveBeenCalledWith({
+      data: "[Error] timed out after 5ms waiting for tab 34 to finish loading",
+    })
+    expect(updatedListeners).toHaveLength(0)
+    vi.useRealTimers()
+  })
+
+  it("returns a PNG data payload for a screenshot without activating the tab", async () => {
+    captureTab.mockResolvedValue("data:image/png;base64,aGVsbG8=")
+
+    await handler(port, {
+      command: "screenshot-tab" as any,
+      args: "12:34",
+    })
+
+    expect(captureTab).toHaveBeenCalledWith(34, { format: "png" })
+    expect(tabState.current.active).toBe(false)
+    expect(port.postMessage).toHaveBeenCalledWith({
+      data: { mimeType: "image/png", data: "aGVsbG8=" },
+    })
+  })
+
+  it("fails clearly when screenshot capture is unsupported or the tab is discarded", async () => {
+    captureTab.mockRejectedValue(new Error("capture is unavailable"))
+    await handler(port, {
+      command: "screenshot-tab" as any,
+      args: "12:34",
+    })
+    expect(port.postMessage).toHaveBeenCalledWith({
+      data: "[Error] Firefox could not capture tab 12:34: capture is unavailable",
+    })
+
+    vi.clearAllMocks()
+    tabState.current.discarded = true
+    await handler(port, {
+      command: "screenshot-tab" as any,
+      args: "12:34",
+    })
+    expect(captureTab).not.toHaveBeenCalled()
+    expect(port.postMessage).toHaveBeenCalledWith({
+      data: "[Error] cannot capture a discarded or unloaded tab; run tabs load first",
     })
   })
 })

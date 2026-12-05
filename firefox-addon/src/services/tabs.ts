@@ -409,6 +409,155 @@ export async function getTabContent(port: Port, { args }: Command) {
   }
 }
 
+function watchForTabLoad(tabId: number, timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let removeListener = () => {}
+  const promise = new Promise<void>((resolve, reject) => {
+    const listener: Parameters<typeof browser.tabs.onUpdated.addListener>[0] = (
+      updatedTabId,
+      changeInfo
+    ) => {
+      if (updatedTabId === tabId && changeInfo.status === "complete") {
+        removeListener()
+        resolve()
+      }
+    }
+    removeListener = () => {
+      if (timer !== undefined) clearTimeout(timer)
+      browser.tabs.onUpdated.removeListener(listener)
+    }
+    browser.tabs.onUpdated.addListener(listener)
+    timer = setTimeout(() => {
+      removeListener()
+      reject(
+        new Error(
+          `timed out after ${timeoutMs}ms waiting for tab ${tabId} to finish loading`
+        )
+      )
+    }, timeoutMs)
+  })
+  return { promise, cancel: () => removeListener() }
+}
+
+export async function loadTab(port: Port, { args }: Command) {
+  let watcher: ReturnType<typeof watchForTabLoad> | undefined
+  try {
+    if (!args) throw new Error("missing tab load arguments")
+    const parts = args.split(":")
+    if (parts.length !== 4) {
+      throw new Error("expected windowId:tabId:wait:timeoutMs")
+    }
+    const [windowPart, tabPart, waitPart, timeoutPart] = parts
+    const windowId = Number(windowPart)
+    const tabId = Number(tabPart)
+    const timeoutMs = Number(timeoutPart)
+    if (
+      !Number.isSafeInteger(windowId) ||
+      windowId < 0 ||
+      !Number.isSafeInteger(tabId) ||
+      tabId < 0
+    ) {
+      throw new Error("windowId and tabId must be non-negative integers")
+    }
+    if (waitPart !== "true" && waitPart !== "false") {
+      throw new Error("wait must be true or false")
+    }
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+      throw new Error("timeout must be a positive number of milliseconds")
+    }
+
+    const wait = waitPart === "true"
+    const tab = await browser.tabs.get(tabId)
+    if (tab.windowId !== windowId)
+      throw new Error(`no tab ${windowId}:${tabId}`)
+
+    if (tab.discarded) {
+      if (wait) watcher = watchForTabLoad(tabId, timeoutMs)
+      await browser.tabs.reload(tabId)
+      if (wait) await watcher?.promise
+    } else if (wait && tab.status !== "complete") {
+      watcher = watchForTabLoad(tabId, timeoutMs)
+      const current = await browser.tabs.get(tabId)
+      if (current.status === "complete") watcher.cancel()
+      else await watcher.promise
+    }
+
+    watcher?.cancel()
+    const loadedTab = await browser.tabs.get(tabId)
+    if (loadedTab.discarded) {
+      throw new Error("Firefox did not load the discarded tab after reload")
+    }
+    if (wait && loadedTab.status !== "complete") {
+      throw new Error(`tab ${windowId}:${tabId} did not reach complete status`)
+    }
+    port.postMessage(
+      Response.data({
+        id: loadedTab.id,
+        windowId: loadedTab.windowId,
+        discarded: loadedTab.discarded ?? false,
+        status: loadedTab.status ?? "unknown",
+        active: loadedTab.active,
+      })
+    )
+    await delay(10)
+    return port.postMessage(Response.end())
+  } catch (e) {
+    watcher?.cancel()
+    return handleError(e, port)
+  }
+}
+
+export async function screenshotTab(port: Port, { args }: Command) {
+  try {
+    if (!args) throw new Error("missing tab screenshot arguments")
+    const parts = args.split(":")
+    if (parts.length !== 2) throw new Error("expected windowId:tabId")
+    const windowId = Number(parts[0])
+    const tabId = Number(parts[1])
+    if (
+      !Number.isSafeInteger(windowId) ||
+      windowId < 0 ||
+      !Number.isSafeInteger(tabId) ||
+      tabId < 0
+    ) {
+      throw new Error("windowId and tabId must be non-negative integers")
+    }
+
+    const tab = await browser.tabs.get(tabId)
+    if (tab.windowId !== windowId)
+      throw new Error(`no tab ${windowId}:${tabId}`)
+    if (tab.discarded) {
+      throw new Error(
+        "cannot capture a discarded or unloaded tab; run tabs load first"
+      )
+    }
+
+    let dataUrl: string
+    try {
+      dataUrl = await browser.tabs.captureTab(tabId, { format: "png" })
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e)
+      throw new Error(
+        `Firefox could not capture tab ${windowId}:${tabId}: ${reason}`
+      )
+    }
+    const match = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+      dataUrl
+    )
+    if (!match) {
+      throw new Error(
+        "Firefox returned an unsupported or empty screenshot data URL"
+      )
+    }
+
+    port.postMessage(Response.data({ mimeType: "image/png", data: match[1] }))
+    await delay(10)
+    return port.postMessage(Response.end())
+  } catch (e) {
+    return handleError(e, port)
+  }
+}
+
 export async function updateTabs(port: Port, { args }: Command) {
   try {
     if (!args) {

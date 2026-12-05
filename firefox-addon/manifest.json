@@ -2,7 +2,7 @@
   "description": "Native messaging add-on to interact with mozilla tabs and bookmarks",
   "manifest_version": 2,
   "name": "mozeidon",
-  "version": "4.2",
+  "version": "4.3",
   "icons": {
     "48": "icons/trident.svg"
   },
@@ -18,7 +18,7 @@
   "browser_action": {
     "default_icon": "icons/trident.svg"
   },
-  "permissions": ["nativeMessaging", "tabs", "sessions", "bookmarks", "history", "tabGroups", "storage", "http://*/*", "https://*/*"],
+  "permissions": ["nativeMessaging", "tabs", "sessions", "bookmarks", "history", "tabGroups", "storage", "<all_urls>"],
   "experiment_apis": {
     "procInfo": {
       "schema": "experiments/procInfo/schema.json",

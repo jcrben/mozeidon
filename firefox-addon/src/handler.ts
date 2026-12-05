@@ -10,7 +10,9 @@ import {
   duplicateTab,
   getRecentlyClosedTabs,
   getTabContent,
+  loadTab,
   getTabs,
+  screenshotTab,
   newGroupTab,
   newTab,
   switchToTab,
@@ -27,6 +29,10 @@ export async function handler(port: Port, cmd: Command) {
       return await getTabs(port, cmd)
     case CommandName.GET_TAB_CONTENT:
       return await getTabContent(port, cmd)
+    case CommandName.LOAD_TAB:
+      return await loadTab(port, cmd)
+    case CommandName.SCREENSHOT_TAB:
+      return await screenshotTab(port, cmd)
     case CommandName.GET_RECENTLY_CLOSED_TABS:
       return await getRecentlyClosedTabs(port, cmd)
     case CommandName.SWITCH_TAB:
