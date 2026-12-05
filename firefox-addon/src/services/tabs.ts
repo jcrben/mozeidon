@@ -305,6 +305,110 @@ export async function closeTabs(port: Port, { args }: Command) {
   }
 }
 
+type TabContentFormat = "text" | "html"
+
+type TabContent = {
+  title: string
+  url: string
+  text: string
+}
+
+function readPageContent(format: unknown): TabContent {
+  const mainContent = document.querySelector("main") || document.body
+  return {
+    title: document.title,
+    url: location.href,
+    text:
+      format === "html"
+        ? document.documentElement.outerHTML
+        : (mainContent?.innerText ?? ""),
+  }
+}
+
+async function injectPageReader(
+  tabId: number,
+  format: TabContentFormat
+): Promise<TabContent | undefined> {
+  if (browser.scripting?.executeScript) {
+    const results = await browser.scripting.executeScript({
+      target: { tabId },
+      func: readPageContent,
+      args: [format],
+    })
+    const mainFrame = results.find((result) => result.frameId === 0)
+    return mainFrame?.result as TabContent | undefined
+  }
+
+  // Firefox's Manifest V2 API runs in the extension's isolated world.
+  const tabs = browser.tabs as unknown as {
+    executeScript?: (
+      tabId: number,
+      details: { code: string }
+    ) => Promise<unknown[]>
+  }
+  if (!tabs.executeScript) {
+    throw new Error("this browser does not support script injection")
+  }
+  const results = await tabs.executeScript(tabId, {
+    code: `(${readPageContent.toString()})(${JSON.stringify(format)})`,
+  })
+  return results[0] as TabContent | undefined
+}
+
+export async function getTabContent(port: Port, { args }: Command) {
+  try {
+    if (!args) throw new Error("missing tab content arguments")
+    const parts = args.split(":")
+    if (parts.length !== 3) throw new Error("expected windowId:tabId:format")
+
+    const windowId = Number(parts[0])
+    const tabId = Number(parts[1])
+    const format = parts[2]
+    if (
+      !Number.isSafeInteger(windowId) ||
+      windowId < 0 ||
+      !Number.isSafeInteger(tabId) ||
+      tabId < 0
+    ) {
+      throw new Error("windowId and tabId must be integers")
+    }
+    if (format !== "text" && format !== "html") {
+      throw new Error("format must be text or html")
+    }
+
+    const tab = await browser.tabs.get(tabId)
+    if (tab.windowId !== windowId)
+      throw new Error(`no tab ${windowId}:${tabId}`)
+    if (tab.discarded)
+      throw new Error("cannot read content from a discarded or unloaded tab")
+
+    const tabUrl = tab.url ?? ""
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(tabUrl)
+    } catch (_) {
+      throw new Error(
+        `cannot read content from restricted page: ${tabUrl || "unknown URL"}`
+      )
+    }
+    const path = parsedUrl.pathname.toLowerCase()
+    if (
+      (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+      path.endsWith(".pdf")
+    ) {
+      throw new Error(`cannot read content from restricted page: ${tabUrl}`)
+    }
+
+    const content = await injectPageReader(tabId, format as TabContentFormat)
+    if (!content) throw new Error("content script returned no result")
+    port.postMessage(Response.data(content))
+    await delay(10)
+    return port.postMessage(Response.end())
+  } catch (e) {
+    return handleError(e, port)
+  }
+}
+
 export async function updateTabs(port: Port, { args }: Command) {
   try {
     if (!args) {

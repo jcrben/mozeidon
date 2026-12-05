@@ -6,6 +6,7 @@ export enum CommandName {
   DELETE_HISTORY_ITEMS = "delete-history-items",
   GET_RECENTLY_CLOSED_TABS = "get-recently-closed-tabs",
   GET_TABS = "get-tabs",
+  GET_TAB_CONTENT = "get-tab-content",
   NEW_TAB = "new-tab",
   SWITCH_TAB = "switch-tab",
   UPDATE_TAB = "update-tab",
