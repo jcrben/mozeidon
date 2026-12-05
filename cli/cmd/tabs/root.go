@@ -12,6 +12,7 @@ var TabsCmd = &cobra.Command{
 func init() {
 	TabsCmd.AddCommand(GetTabsCmd)
 	TabsCmd.AddCommand(ContentTabCmd)
+	TabsCmd.AddCommand(ImagesTabCmd)
 	TabsCmd.AddCommand(LoadTabCmd)
 	TabsCmd.AddCommand(ScreenshotTabCmd)
 	TabsCmd.AddCommand(SwitchTabCmd)

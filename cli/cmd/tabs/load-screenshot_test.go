@@ -39,4 +39,16 @@ func TestScreenshotTabCommand(t *testing.T) {
 	if out == nil || out.DefValue != "" {
 		t.Fatalf("unexpected output flag: %#v", out)
 	}
+	enable := ScreenshotTabCmd.Flags().Lookup("enable")
+	if enable == nil || enable.DefValue != "false" {
+		t.Fatalf("unexpected screenshot opt-in flag: %#v", enable)
+	}
+	if err := ScreenshotTabCmd.PreRunE(ScreenshotTabCmd, []string{"12:34"}); err == nil {
+		t.Fatal("expected screenshot to require --enable")
+	}
+	screenshotEnabled = true
+	defer func() { screenshotEnabled = false }()
+	if err := ScreenshotTabCmd.PreRunE(ScreenshotTabCmd, []string{"12:34"}); err != nil {
+		t.Fatalf("explicit screenshot opt-in rejected: %v", err)
+	}
 }

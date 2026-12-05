@@ -11,6 +11,7 @@ import (
 
 var loadWait bool
 var loadTimeout time.Duration
+var loadReload bool
 
 var LoadTabCmd = &cobra.Command{
 	Use:   "load <windowId>:<tabId>",
@@ -22,11 +23,12 @@ var LoadTabCmd = &cobra.Command{
 			core.PrintError(err.Error())
 			return
 		}
-		app.TabsLoad(args[0], loadWait, loadTimeout)
+		app.TabsLoad(args[0], loadWait, loadTimeout, loadReload)
 	},
 }
 
 func init() {
 	LoadTabCmd.Flags().BoolVar(&loadWait, "wait", false, "wait for the tab to finish loading")
 	LoadTabCmd.Flags().DurationVar(&loadTimeout, "timeout", 30*time.Second, "maximum time to wait when --wait is set")
+	LoadTabCmd.Flags().BoolVar(&loadReload, "reload", false, "reload this tab even when it is already loaded")
 }

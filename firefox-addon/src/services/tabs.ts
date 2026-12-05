@@ -444,10 +444,11 @@ export async function loadTab(port: Port, { args }: Command) {
   try {
     if (!args) throw new Error("missing tab load arguments")
     const parts = args.split(":")
-    if (parts.length !== 4) {
-      throw new Error("expected windowId:tabId:wait:timeoutMs")
+    if (parts.length !== 4 && parts.length !== 5) {
+      throw new Error("expected windowId:tabId:wait:timeoutMs[:reload]")
     }
     const [windowPart, tabPart, waitPart, timeoutPart] = parts
+    const reloadPart = parts[4] ?? "false"
     const windowId = Number(windowPart)
     const tabId = Number(tabPart)
     const timeoutMs = Number(timeoutPart)
@@ -462,16 +463,20 @@ export async function loadTab(port: Port, { args }: Command) {
     if (waitPart !== "true" && waitPart !== "false") {
       throw new Error("wait must be true or false")
     }
+    if (reloadPart !== "true" && reloadPart !== "false") {
+      throw new Error("reload must be true or false")
+    }
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
       throw new Error("timeout must be a positive number of milliseconds")
     }
 
     const wait = waitPart === "true"
+    const reload = reloadPart === "true"
     const tab = await browser.tabs.get(tabId)
     if (tab.windowId !== windowId)
       throw new Error(`no tab ${windowId}:${tabId}`)
 
-    if (tab.discarded) {
+    if (tab.discarded || reload) {
       if (wait) watcher = watchForTabLoad(tabId, timeoutMs)
       await browser.tabs.reload(tabId)
       if (wait) await watcher?.promise
@@ -532,6 +537,20 @@ export async function screenshotTab(port: Port, { args }: Command) {
       )
     }
 
+    let warmup = "unsupported"
+    const tabsWithWarmup = browser.tabs as unknown as {
+      warmup?: (id: number) => Promise<void>
+    }
+    if (tabsWithWarmup.warmup) {
+      try {
+        await tabsWithWarmup.warmup(tabId)
+        warmup = "warmed"
+        await delay(150)
+      } catch (error) {
+        warmup = `failed: ${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+
     let dataUrl: string
     try {
       dataUrl = await browser.tabs.captureTab(tabId, { format: "png" })
@@ -550,7 +569,9 @@ export async function screenshotTab(port: Port, { args }: Command) {
       )
     }
 
-    port.postMessage(Response.data({ mimeType: "image/png", data: match[1] }))
+    port.postMessage(
+      Response.data({ mimeType: "image/png", data: match[1], warmup })
+    )
     await delay(10)
     return port.postMessage(Response.end())
   } catch (e) {

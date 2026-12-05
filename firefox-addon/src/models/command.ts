@@ -7,6 +7,8 @@ export enum CommandName {
   GET_RECENTLY_CLOSED_TABS = "get-recently-closed-tabs",
   GET_TABS = "get-tabs",
   GET_TAB_CONTENT = "get-tab-content",
+  GET_TAB_IMAGES = "get-tab-images",
+  ARM_TAB_IMAGE_CAPTURE = "arm-tab-image-capture",
   LOAD_TAB = "load-tab",
   SCREENSHOT_TAB = "screenshot-tab",
   NEW_TAB = "new-tab",

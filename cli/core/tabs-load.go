@@ -31,7 +31,7 @@ func decodeTabAction(data []byte) (json.RawMessage, error) {
 	return response.Data, nil
 }
 
-func (a *App) TabsLoad(reference string, wait bool, timeout time.Duration) {
+func (a *App) TabsLoad(reference string, wait bool, timeout time.Duration, reload bool) {
 	windowID, tabID, err := parseTabReference(reference)
 	if err != nil {
 		PrintError(err.Error())
@@ -41,7 +41,7 @@ func (a *App) TabsLoad(reference string, wait bool, timeout time.Duration) {
 		PrintError("timeout must be greater than zero")
 		os.Exit(1)
 	}
-	args := fmt.Sprintf("%d:%d:%t:%d", windowID, tabID, wait, timeout.Milliseconds())
+	args := fmt.Sprintf("%d:%d:%t:%d:%t", windowID, tabID, wait, timeout.Milliseconds(), reload)
 	var result json.RawMessage
 	found := false
 	for response := range a.browser.Send(models.Command{Command: "load-tab", Args: args}) {
@@ -120,6 +120,12 @@ func (a *App) TabsScreenshot(reference, out string) {
 	args := strconv.FormatInt(windowID, 10) + ":" + strconv.FormatInt(tabID, 10)
 	found := false
 	for response := range a.browser.Send(models.Command{Command: "screenshot-tab", Args: args}) {
+		var warmupResponse struct {
+			Data struct {
+				Warmup string `json:"warmup"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal(response.Data, &warmupResponse)
 		mimeType, encoded, err := parseScreenshotResult(response.Data)
 		if err != nil {
 			PrintError(err.Error())
@@ -145,7 +151,7 @@ func (a *App) TabsScreenshot(reference, out string) {
 			PrintError(err.Error())
 			os.Exit(1)
 		}
-		fmt.Printf("Saved %s (%dx%d)\n", out, width, height)
+		fmt.Printf("Saved %s (%dx%d; warmup: %s)\n", out, width, height, warmupResponse.Data.Warmup)
 		found = true
 	}
 	if !found {

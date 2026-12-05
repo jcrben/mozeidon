@@ -22,6 +22,7 @@ import { getProcessMap } from "./services/process-map"
 import { updateProfiles } from "./services/profiles"
 import { getGroups, moveGroup, updateGroup } from "./services/groups"
 import { getWindows } from "./services/windows"
+import { armTabImageCapture, getTabImages } from "./services/tabs-images"
 
 export async function handler(port: Port, cmd: Command) {
   switch (cmd.command) {
@@ -29,6 +30,10 @@ export async function handler(port: Port, cmd: Command) {
       return await getTabs(port, cmd)
     case CommandName.GET_TAB_CONTENT:
       return await getTabContent(port, cmd)
+    case CommandName.GET_TAB_IMAGES:
+      return await getTabImages(port, cmd)
+    case CommandName.ARM_TAB_IMAGE_CAPTURE:
+      return await armTabImageCapture(port, cmd)
     case CommandName.LOAD_TAB:
       return await loadTab(port, cmd)
     case CommandName.SCREENSHOT_TAB:
