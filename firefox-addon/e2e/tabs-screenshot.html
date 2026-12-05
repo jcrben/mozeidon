@@ -12,6 +12,13 @@
         margin: 0;
         padding: 32px;
       }
+      body[data-capture="background"] {
+        background: #162447;
+        color: #ffffff;
+      }
+      body[data-capture="background"] main {
+        border-color: #fca311;
+      }
       main {
         background: white;
         border: 4px solid #2255aa;
@@ -45,5 +52,12 @@
       <p>Rendered page content for active and inactive tab captures.</p>
       <div class="tiles" aria-hidden="true"><span></span><span></span><span></span></div>
     </main>
+    <script>
+      document.body.dataset.capture = new URLSearchParams(
+        window.location.search
+      ).has("background")
+        ? "background"
+        : "active"
+    </script>
   </body>
 </html>

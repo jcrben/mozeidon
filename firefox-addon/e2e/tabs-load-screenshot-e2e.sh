@@ -40,6 +40,9 @@ TEST_SOCKET_PATH=
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  if [[ "$status" -ne 0 && -f "$SCRATCH_DIR/profile-selections.log" ]]; then
+    cat "$SCRATCH_DIR/profile-selections.log" >&2
+  fi
   if [[ -n "$WEB_EXT_PID" ]]; then
     kill -TERM -- "-$WEB_EXT_PID" 2>/dev/null || true
     wait "$WEB_EXT_PID" 2>/dev/null || true
@@ -162,10 +165,45 @@ TEST_SOCKET_PATH=$IPC_SOCKET
 printf 'Isolation proof: HOME=%s\nXDG_CONFIG_HOME=%s\nprofileId=%s\nipcName=%s\nsocket=%s\n' \
   "$E2E_HOME" "$E2E_CONFIG_HOME" "$PROFILE_ID" "$IPC_NAME" "$IPC_SOCKET"
 
-CLI=("$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID")
+run_cli() {
+  local profiles_json="$SCRATCH_DIR/profiles.json"
+  local firefox_profiles_json="$SCRATCH_DIR/firefox-profiles.json"
+  local selected_profile_id="$SCRATCH_DIR/selected-profile-id.txt"
+  local selected_registered_at="$SCRATCH_DIR/selected-registered-at.txt"
+  local profile_id
+  local registered_at
+  local resolved=false
+
+  for attempt in {1..15}; do
+    if ! "$SCRATCH_DIR/mozeidon" profiles get > "$profiles_json"; then
+      echo "Could not refresh profiles before CLI operation: $*" >&2
+      return 1
+    fi
+    jq -c '[.data[] | select((.browserName // "" | ascii_downcase) == "firefox")] | sort_by(.registeredAt)' "$profiles_json" > "$firefox_profiles_json"
+    jq -r '.[] | "available profileId=\(.profileId) registeredAt=\(.registeredAt) pid=\(.pid) ipcName=\(.ipcName)"' "$firefox_profiles_json" >> "$SCRATCH_DIR/profile-selections.log"
+    if jq -er 'last | .profileId' "$firefox_profiles_json" > "$selected_profile_id"; then
+      jq -er 'last | .registeredAt' "$firefox_profiles_json" > "$selected_registered_at"
+      resolved=true
+      break
+    fi
+    printf 'No active Firefox registration on attempt %s for: %s\n' "$attempt" "$*" >> "$SCRATCH_DIR/profile-selections.log"
+    cat "$profiles_json" >> "$SCRATCH_DIR/profile-selections.log"
+    sleep 1
+  done
+  if [[ "$resolved" != true ]]; then
+    echo "No active Firefox profile was returned by profiles get after 15 seconds before CLI operation: $*" >&2
+    return 1
+  fi
+  read -r profile_id < "$selected_profile_id"
+  read -r registered_at < "$selected_registered_at"
+  printf 'selected command=%s profileId=%s registeredAt=%s\n' "$*" "$profile_id" "$registered_at" >> "$SCRATCH_DIR/profile-selections.log"
+  printf 'CLI profile: command=%s profileId=%s registeredAt=%s\n' "$*" "$profile_id" "$registered_at" >&2
+  "$SCRATCH_DIR/mozeidon" --profile-id "$profile_id" "$@"
+}
+
 TABS_JSON="$SCRATCH_DIR/tabs.json"
 for attempt in {1..60}; do
-  if HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs get --with-windows > "$TABS_JSON" 2>/dev/null && jq -e --arg url "$PAGE_URL" '[.data[] | select(.url == $url)] | length == 1' "$TABS_JSON" >/dev/null; then
+  if HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs get --with-windows > "$TABS_JSON" 2>/dev/null && jq -e --arg url "$PAGE_URL" '[.data[] | select(.url == $url)] | length == 1' "$TABS_JSON" >/dev/null; then
     break
   fi
   sleep 1
@@ -186,7 +224,7 @@ for attempt in {1..60}; do
   if [[ -s "$SCRATCH_DIR/background-window-tab.txt" ]]; then
     break
   fi
-  HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs get --with-windows > "$TABS_JSON" 2>/dev/null || true
+  HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs get --with-windows > "$TABS_JSON" 2>/dev/null || true
   jq -r --arg url "$PAGE_URL" '.data[] | select(.url | startswith($url + "?background=1")) | "\(.windowId):\(.id)"' "$TABS_JSON" > "$SCRATCH_DIR/background-window-tab.txt"
   sleep 1
 done
@@ -199,7 +237,7 @@ read -r BACKGROUND_WINDOW_TAB < "$SCRATCH_DIR/background-window-tab.txt"
 
 DISCARDED=false
 for attempt in {1..60}; do
-  if HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs content "$BACKGROUND_WINDOW_TAB" --format text > "$SCRATCH_DIR/discard-check.json" 2>/dev/null; then
+  if HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs content "$BACKGROUND_WINDOW_TAB" --format text > "$SCRATCH_DIR/discard-check.json" 2>/dev/null; then
     sleep 1
     continue
   fi
@@ -219,7 +257,7 @@ if [[ "$DISCARDED" != true ]]; then
 fi
 printf 'Discarded background tab: %s\n' "$BACKGROUND_WINDOW_TAB"
 
-if ! HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs load "$BACKGROUND_WINDOW_TAB" --wait --timeout 30s > "$SCRATCH_DIR/load.json"; then
+if ! HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs load "$BACKGROUND_WINDOW_TAB" --wait --timeout 30s > "$SCRATCH_DIR/load.json"; then
   cat "$SCRATCH_DIR/load.json" >&2
   cat "$SCRATCH_DIR/web-ext.log" >&2
   exit 1
@@ -230,15 +268,15 @@ if ! jq -e '.discarded == false and .status == "complete" and .active == false' 
   echo "Loaded tab was discarded again, incomplete, or activated." >&2
   exit 1
 fi
-HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs content "$BACKGROUND_WINDOW_TAB" --format text > "$SCRATCH_DIR/content.json"
+HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs content "$BACKGROUND_WINDOW_TAB" --format text > "$SCRATCH_DIR/content.json"
 jq -e '.text | contains("Rendered page content for active and inactive tab captures.")' "$SCRATCH_DIR/content.json" >/dev/null
 
-HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs screenshot "$ACTIVE_WINDOW_TAB" --out "$SCRATCH_DIR/active.png"
-HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs screenshot "$BACKGROUND_WINDOW_TAB" --out "$SCRATCH_DIR/background.png"
-GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go run "$REPO_ROOT/firefox-addon/e2e/check-png.go" "$SCRATCH_DIR/active.png"
-GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go run "$REPO_ROOT/firefox-addon/e2e/check-png.go" "$SCRATCH_DIR/background.png"
+HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs screenshot "$ACTIVE_WINDOW_TAB" --out "$SCRATCH_DIR/active.png"
+HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs screenshot "$BACKGROUND_WINDOW_TAB" --out "$SCRATCH_DIR/background.png"
+GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go run "$REPO_ROOT/firefox-addon/e2e/check-png.go" "$SCRATCH_DIR/active.png" f5f7fa
+GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go run "$REPO_ROOT/firefox-addon/e2e/check-png.go" "$SCRATCH_DIR/background.png" 162447
 
-HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" "${CLI[@]}" tabs get --with-windows > "$TABS_JSON"
+HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs get --with-windows > "$TABS_JSON"
 jq -e --argjson id "$ACTIVE_TAB_ID" '[.data[] | select(.id == $id and .active == true)] | length == 1' "$TABS_JSON" >/dev/null
 jq -e --argjson id "${BACKGROUND_WINDOW_TAB##*:}" '[.data[] | select(.id == $id and .active == false)] | length == 1' "$TABS_JSON" >/dev/null
 printf 'E2E passed: discarded tab loaded in the background, content read, active/background PNGs decoded and nonblank, and neither tab was activated by capture.\n'
