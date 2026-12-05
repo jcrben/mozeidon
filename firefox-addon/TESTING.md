@@ -57,10 +57,18 @@ built `firefox-addon/dist/mozeidon-firefox-4.1.xpi`. Firefox runs headless with 
 profile and a scratch `HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR`. The only page served
 is `firefox-addon/e2e/tabs-content.html`, bound to `127.0.0.1`.
 
+The built manifest also declares the Firefox `procInfo` experiment used by the separate
+process-map command. Firefox Release rejects unsigned temporary add-ons that declare
+`experiment_apis`, so the recipe removes only that declaration from its disposable unpacked
+copy of the built XPI. The tabs-content command uses the standard tabs API and does not call
+`procInfo`; the add-on code, permissions, and native-messaging ID remain from the built XPI.
+
 Before launch, the script records only the live profile-record filenames and `/tmp/*.sock`
 names. Before invoking the CLI, it requires exactly one native-host profile record under the
 scratch `XDG_CONFIG_HOME`, reads its `profileId` and `ipcName`, and requires exactly one new
 socket whose name matches that `ipcName`. It passes that `profileId` explicitly to both CLI
-calls. This binds the CLI to the scratch Firefox instance even though the IPC socket itself
-is in `/tmp`. The script terminates the Firefox and fixture-server process groups and removes
+calls. It also verifies that the live profile-record filenames are unchanged after Firefox
+starts and after the CLI calls. This binds the CLI to the scratch Firefox instance even though
+the IPC socket itself is in `/tmp`. The script terminates the Firefox and fixture-server
+process groups, removes its newly created IPC socket if the host leaves it behind, and removes
 its scratch tree on exit.

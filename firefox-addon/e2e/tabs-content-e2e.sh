@@ -27,6 +27,7 @@ SCRATCH_DIR="$TMPDIR/mozeidon-tabs-content-e2e-$$"
 mkdir -m 700 "$SCRATCH_DIR"
 WEB_EXT_PID=
 HTTP_PID=
+TEST_SOCKET_PATH=
 
 cleanup() {
   local status=$?
@@ -38,6 +39,9 @@ cleanup() {
   if [[ -n "$HTTP_PID" ]]; then
     kill -TERM -- "-$HTTP_PID" 2>/dev/null || true
     wait "$HTTP_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$TEST_SOCKET_PATH" && -S "$TEST_SOCKET_PATH" ]]; then
+    rm -r "$TEST_SOCKET_PATH"
   fi
   rm -r "$SCRATCH_DIR"
   exit "$status"
@@ -87,6 +91,11 @@ npm install --prefix "$SCRATCH_DIR/web-ext" --no-audit --no-fund web-ext@10
 ADDON_DIR="$SCRATCH_DIR/addon"
 mkdir "$ADDON_DIR"
 unzip -q "$REPO_ROOT/firefox-addon/dist/mozeidon-firefox-4.1.xpi" -d "$ADDON_DIR"
+if jq -e 'has("experiment_apis")' "$ADDON_DIR/manifest.json" >/dev/null; then
+  jq 'del(.experiment_apis)' "$ADDON_DIR/manifest.json" > "$ADDON_DIR/manifest.json.tmp"
+  mv "$ADDON_DIR/manifest.json.tmp" "$ADDON_DIR/manifest.json"
+  printf 'Scratch test manifest: removed the experiment_apis declaration; tabs content does not use procInfo.\n'
+fi
 
 PORT=$((40000 + $$ % 20000))
 PAGE_URL="http://127.0.0.1:$PORT/tabs-content.html"
@@ -113,9 +122,17 @@ setsid "$SCRATCH_DIR/web-ext/node_modules/.bin/web-ext" run \
   --arg=-headless \
   --arg=-no-remote \
   --pref app.update.enabled=false \
+  --pref extensions.update.enabled=false \
   --pref browser.shell.checkDefaultBrowser=false \
   --pref datareporting.healthreport.uploadEnabled=false \
+  --pref datareporting.policy.dataSubmissionEnabled=false \
   --pref toolkit.telemetry.enabled=false \
+  --pref app.normandy.enabled=false \
+  --pref browser.safebrowsing.malware.enabled=false \
+  --pref browser.safebrowsing.phishing.enabled=false \
+  --pref browser.safebrowsing.downloads.enabled=false \
+  --pref network.captive-portal-service.enabled=false \
+  --pref network.connectivity-service.enabled=false \
   > "$SCRATCH_DIR/web-ext.log" 2>&1 &
 WEB_EXT_PID=$!
 
@@ -136,6 +153,16 @@ if [[ ${#profile_records[@]} -ne 1 ]]; then
   exit 1
 fi
 
+if [[ -d "$LIVE_CONFIG_HOME/mozeidon_profiles" ]]; then
+  find "$LIVE_CONFIG_HOME/mozeidon_profiles" -maxdepth 1 -type f -name '*.json' -printf '%f\n' | sort > "$SCRATCH_DIR/live-profile-record-names-after-launch.txt"
+else
+  : > "$SCRATCH_DIR/live-profile-record-names-after-launch.txt"
+fi
+if ! cmp -s "$SCRATCH_DIR/live-profile-record-names-before.txt" "$SCRATCH_DIR/live-profile-record-names-after-launch.txt"; then
+  echo "Live profile-record filenames changed while the scratch Firefox was starting; stopping before CLI invocation." >&2
+  exit 1
+fi
+
 jq -r '.profileId' "${profile_records[0]}" > "$SCRATCH_DIR/profile-id.txt"
 jq -r '.ipcName' "${profile_records[0]}" > "$SCRATCH_DIR/ipc-name.txt"
 read -r PROFILE_ID < "$SCRATCH_DIR/profile-id.txt"
@@ -153,13 +180,34 @@ if [[ ${#new_socket_names[@]} -ne 1 || "${new_socket_names[0]}" != "$IPC_NAME.so
   cat "$SCRATCH_DIR/new-socket-names.txt" >&2
   exit 1
 fi
+TEST_SOCKET_PATH="$IPC_SOCKET"
 
 printf 'Isolation proof: HOME=%s\nXDG_CONFIG_HOME=%s\nprofileId=%s\nipcName=%s\nsocket=%s\n' \
   "$HOME" "$XDG_CONFIG_HOME" "$PROFILE_ID" "$IPC_NAME" "$IPC_SOCKET"
 printf 'The CLI will use only this scratch profile via --profile-id.\n'
 
-"$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID" tabs get --with-windows > "$SCRATCH_DIR/tabs.json"
-jq -e --arg url "$PAGE_URL" '[.data[] | select(.url == $url)] | length == 1' "$SCRATCH_DIR/tabs.json" >/dev/null
+if ! "$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID" tabs get --with-windows > "$SCRATCH_DIR/tabs.json"; then
+  cat "$SCRATCH_DIR/tabs.json" >&2
+  cat "$SCRATCH_DIR/web-ext.log" >&2
+  echo "The scratch CLI could not query the scratch Firefox instance." >&2
+  exit 1
+fi
+if ! jq -e --arg url "$PAGE_URL" '[.data[] | select(.url == $url)] | length == 1' "$SCRATCH_DIR/tabs.json" >/dev/null; then
+  cat "$SCRATCH_DIR/tabs.json" >&2
+  cat "$SCRATCH_DIR/web-ext.log" >&2
+  echo "The scratch Firefox has not reported the local fixture tab." >&2
+  exit 1
+fi
 jq -r --arg url "$PAGE_URL" '.data[] | select(.url == $url) | "\(.windowId):\(.id)"' "$SCRATCH_DIR/tabs.json" > "$SCRATCH_DIR/window-tab.txt"
 read -r WINDOW_TAB < "$SCRATCH_DIR/window-tab.txt"
 "$SCRATCH_DIR/mozeidon" --profile-id "$PROFILE_ID" tabs content "$WINDOW_TAB" --format text
+
+if [[ -d "$LIVE_CONFIG_HOME/mozeidon_profiles" ]]; then
+  find "$LIVE_CONFIG_HOME/mozeidon_profiles" -maxdepth 1 -type f -name '*.json' -printf '%f\n' | sort > "$SCRATCH_DIR/live-profile-record-names-after-cli.txt"
+else
+  : > "$SCRATCH_DIR/live-profile-record-names-after-cli.txt"
+fi
+if ! cmp -s "$SCRATCH_DIR/live-profile-record-names-before.txt" "$SCRATCH_DIR/live-profile-record-names-after-cli.txt"; then
+  echo "Live profile-record filenames changed during the scratch CLI calls." >&2
+  exit 1
+fi
