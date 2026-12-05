@@ -8,7 +8,9 @@ if [[ ! -f "$REPO_ROOT/firefox-addon/manifest.json" ]]; then
 fi
 
 : "${TMPDIR:?Set TMPDIR to a scratch directory}"
+: "${HOME:?Set HOME so the live profile-record names can be baselined}"
 : "${MOZEIDON_NATIVE_APP:?Set MOZEIDON_NATIVE_APP to the native host built for this branch}"
+LIVE_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 if [[ "$MOZEIDON_NATIVE_APP" != /* || ! -x "$MOZEIDON_NATIVE_APP" ]]; then
   echo "MOZEIDON_NATIVE_APP must be an absolute path to an executable." >&2
   exit 2
@@ -37,7 +39,7 @@ cleanup() {
     kill -TERM -- "-$HTTP_PID" 2>/dev/null || true
     wait "$HTTP_PID" 2>/dev/null || true
   fi
-  rm -rf "$SCRATCH_DIR"
+  rm -r "$SCRATCH_DIR"
   exit "$status"
 }
 trap cleanup EXIT
@@ -51,6 +53,17 @@ TMPDIR="$SCRATCH_DIR"
 GOCACHE="$SCRATCH_DIR/go-cache"
 export HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR TMPDIR GOCACHE
 mkdir -m 700 -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR"
+
+if [[ -d "$LIVE_CONFIG_HOME/mozeidon_profiles" ]]; then
+  find "$LIVE_CONFIG_HOME/mozeidon_profiles" -maxdepth 1 -type f -name '*.json' -printf '%f\n' | sort > "$SCRATCH_DIR/live-profile-record-names-before.txt"
+else
+  : > "$SCRATCH_DIR/live-profile-record-names-before.txt"
+fi
+find /tmp -maxdepth 1 -type s -name '*.sock' -printf '%f\n' | sort > "$SCRATCH_DIR/socket-names-before.txt"
+printf 'Live profile-record filenames before launch:\n'
+cat "$SCRATCH_DIR/live-profile-record-names-before.txt"
+printf 'Socket names before launch:\n'
+cat "$SCRATCH_DIR/socket-names-before.txt"
 
 HOST_MANIFEST_DIR="$HOME/.mozilla/native-messaging-hosts"
 mkdir -m 700 -p "$HOST_MANIFEST_DIR"
@@ -130,6 +143,14 @@ read -r IPC_NAME < "$SCRATCH_DIR/ipc-name.txt"
 IPC_SOCKET="/tmp/$IPC_NAME.sock"
 if [[ -z "$PROFILE_ID" || -z "$IPC_NAME" || ! -S "$IPC_SOCKET" ]]; then
   echo "Scratch profile record or its IPC socket is missing." >&2
+  exit 1
+fi
+find /tmp -maxdepth 1 -type s -name '*.sock' -printf '%f\n' | sort > "$SCRATCH_DIR/socket-names-after.txt"
+comm -13 "$SCRATCH_DIR/socket-names-before.txt" "$SCRATCH_DIR/socket-names-after.txt" > "$SCRATCH_DIR/new-socket-names.txt"
+mapfile -t new_socket_names < "$SCRATCH_DIR/new-socket-names.txt"
+if [[ ${#new_socket_names[@]} -ne 1 || "${new_socket_names[0]}" != "$IPC_NAME.sock" ]]; then
+  printf 'Expected exactly one new socket matching scratch ipcName %s; found:\n' "$IPC_NAME" >&2
+  cat "$SCRATCH_DIR/new-socket-names.txt" >&2
   exit 1
 fi
 
