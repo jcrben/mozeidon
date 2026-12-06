@@ -1,19 +1,19 @@
 (() => {
-  let targetCreated = false
+  let fixtureTabsCreated = false
 
-  async function createDiscardedTab(sourceTab) {
+  async function createFixtureTabs(sourceTab) {
     if (
-      targetCreated ||
+      fixtureTabsCreated ||
       !sourceTab.url ||
       !sourceTab.url.includes("/tabs-screenshot.html") ||
       sourceTab.url.includes("background=1")
     ) {
       return
     }
-    targetCreated = true
+    fixtureTabsCreated = true
+    await browser.windows.update(sourceTab.windowId, { width: 1920, height: 1080 })
 
-    const targetUrl = new URL(sourceTab.url)
-    targetUrl.searchParams.set("background", "1")
+    const targetUrl = new URL("/tabs-screenshot.html?background=1", sourceTab.url)
     const targetTab = await browser.tabs.create({
       active: false,
       windowId: sourceTab.windowId,
@@ -40,12 +40,21 @@
     ) {
       await onUpdated(targetTab.id, { status: "complete" }, currentTarget)
     }
+
+    for (const mode of ["a", "b", "c"]) {
+      const imageUrl = new URL(`/tabs-images.html?mode=${mode}`, sourceTab.url)
+      await browser.tabs.create({
+        active: false,
+        windowId: sourceTab.windowId,
+        url: imageUrl.toString(),
+      })
+    }
   }
 
   browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.status === "complete") void createDiscardedTab(tab)
+    if (changeInfo.status === "complete") void createFixtureTabs(tab)
   })
   browser.tabs.query({}).then((tabs) => {
-    for (const tab of tabs) void createDiscardedTab(tab)
+    for (const tab of tabs) void createFixtureTabs(tab)
   })
 })()

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tabs Images E2E Fixture</title>
+    <style>
+      body {
+        font: 18px sans-serif;
+        margin: 0;
+        padding: 32px;
+      }
+      #background-image {
+        background: center / contain no-repeat url("/images/cache-bg.svg");
+        height: 120px;
+        width: 120px;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="fixture"></main>
+    <script>
+      const mode = new URLSearchParams(location.search).get("mode")
+      const fixture = document.querySelector("#fixture")
+      const append = (tag, attributes) => {
+        const element = document.createElement(tag)
+        for (const [name, value] of Object.entries(attributes)) {
+          element.setAttribute(name, value)
+        }
+        fixture.append(element)
+        return element
+      }
+
+      if (mode === "a") {
+        const readyKey = "mozeidon-tabs-images-a-ready"
+        if (sessionStorage.getItem(readyKey) === null) {
+          sessionStorage.setItem(readyKey, "1")
+          fixture.textContent = "Ready for armed reload"
+        } else {
+          append("meta", { property: "og:image", content: "/images/stream.svg" })
+          append("meta", { name: "twitter:image", content: "/images/stream.svg" })
+          append("img", {
+            alt: "Stream captured image",
+            src: "/images/stream.svg",
+            srcset: "/images/stream.svg 2x",
+          })
+          const picture = append("picture", {})
+          const source = document.createElement("source")
+          source.srcset = "/images/stream.svg 1x"
+          picture.append(source)
+          const image = document.createElement("img")
+          image.src = "/images/stream.svg"
+          image.alt = "Picture source image"
+          picture.append(image)
+        }
+      } else if (mode === "b") {
+        append("meta", { property: "og:image", content: "/images/canvas.svg" })
+        append("img", {
+          alt: "Canvas re-encoded image",
+          src: "/images/canvas.svg",
+          srcset: "/images/canvas.svg 2x",
+        })
+        const picture = append("picture", {})
+        const source = document.createElement("source")
+        source.srcset = "/images/picture.svg 1x"
+        picture.append(source)
+        const image = document.createElement("img")
+        image.src = "/images/picture.svg"
+        image.alt = "Picture source image"
+        picture.append(image)
+      } else if (mode === "c") {
+        append("meta", {
+          name: "twitter:image",
+          content: "/images/cache-bg.svg",
+        })
+        append("div", { id: "background-image", "aria-label": "Cache image" })
+      }
+    </script>
+  </body>
+</html>

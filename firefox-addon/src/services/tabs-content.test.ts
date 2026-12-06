@@ -7,6 +7,7 @@ const {
   executeScript,
   reload,
   captureTab,
+  warmup,
   tabState,
   updatedListeners,
   addUpdatedListener,
@@ -16,6 +17,7 @@ const {
   executeScript: vi.fn(),
   reload: vi.fn(),
   captureTab: vi.fn(),
+  warmup: vi.fn(),
   tabState: { current: {} as any },
   updatedListeners: [] as Array<(tabId: number, changeInfo: any) => void>,
   addUpdatedListener: vi.fn(
@@ -37,6 +39,7 @@ vi.mock("webextension-polyfill", () => ({
       get: getTab,
       reload,
       captureTab,
+      warmup,
       onUpdated: {
         addListener: addUpdatedListener,
         removeListener: removeUpdatedListener,
@@ -89,6 +92,7 @@ describe("getTabContent", () => {
         listener(tabId, { status: "complete" })
       }
     })
+    warmup.mockResolvedValue(undefined)
     executeScript.mockResolvedValue([
       {
         frameId: 0,
@@ -236,9 +240,13 @@ describe("getTabContent", () => {
     })
 
     expect(captureTab).toHaveBeenCalledWith(34, { format: "png" })
+    expect(warmup).toHaveBeenCalledWith(34)
+    expect(warmup.mock.invocationCallOrder[0]).toBeLessThan(
+      captureTab.mock.invocationCallOrder[0]
+    )
     expect(tabState.current.active).toBe(false)
     expect(port.postMessage).toHaveBeenCalledWith({
-      data: { mimeType: "image/png", data: "aGVsbG8=" },
+      data: { mimeType: "image/png", data: "aGVsbG8=", warmup: "warmed" },
     })
   })
 

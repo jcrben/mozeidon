@@ -9,8 +9,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 && len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: check-png <file.png> [expected-corner-rrggbb]")
+	if len(os.Args) != 2 && len(os.Args) != 3 && len(os.Args) != 5 {
+		fmt.Fprintln(os.Stderr, "usage: check-png <file.png> [expected-corner-rrggbb [expected-width expected-height]]")
 		os.Exit(2)
 	}
 	file, err := os.Open(os.Args[1])
@@ -25,6 +25,18 @@ func main() {
 		os.Exit(1)
 	}
 	bounds := image.Bounds()
+	if len(os.Args) == 5 {
+		width, widthErr := strconv.Atoi(os.Args[3])
+		height, heightErr := strconv.Atoi(os.Args[4])
+		if widthErr != nil || heightErr != nil {
+			fmt.Fprintln(os.Stderr, "expected width and height must be integers")
+			os.Exit(2)
+		}
+		if bounds.Dx() != width || bounds.Dy() != height {
+			fmt.Fprintf(os.Stderr, "PNG dimensions were %dx%d, want %dx%d\n", bounds.Dx(), bounds.Dy(), width, height)
+			os.Exit(1)
+		}
+	}
 	firstR, firstG, firstB, firstA := image.At(bounds.Min.X, bounds.Min.Y).RGBA()
 	if len(os.Args) == 3 {
 		expected, err := strconv.ParseUint(strings.TrimPrefix(os.Args[2], "#"), 16, 24)

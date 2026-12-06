@@ -149,7 +149,7 @@ function startImageResponseListener() {
   if (imageRequestListenerInstalled) return
   webRequestApi.onBeforeRequest.addListener(
     imageRequestListener,
-    { urls: ["<all_urls>"], types: ["image"] },
+    { urls: ["<all_urls>"], types: ["image", "imageset"] },
     ["blocking"]
   )
   imageRequestListenerInstalled = true
@@ -194,7 +194,7 @@ function imageMimeType(url: string): string {
   return "application/octet-stream"
 }
 
-async function collectPageImages(listOnly: boolean): Promise<PageInventory> {
+function collectPageImages(listOnly: boolean): Promise<PageInventory> {
   const largestCandidate = (srcset: string): string | undefined => {
     const candidates = srcset
       .split(",")
@@ -235,19 +235,6 @@ async function collectPageImages(listOnly: boolean): Promise<PageInventory> {
       return input
     }
   }
-  const toBase64 = (buffer: ArrayBuffer) => {
-    const bytes = new Uint8Array(buffer)
-    let binary = ""
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-      const part = bytes.subarray(
-        offset,
-        Math.min(offset + 0x8000, bytes.length)
-      )
-      binary += String.fromCharCode(...part)
-    }
-    return btoa(binary)
-  }
-
   const images: ImageCandidate[] = []
   const byUrl = new Map<string, ImageCandidate>()
   let order = 0
@@ -363,26 +350,78 @@ async function collectPageImages(listOnly: boolean): Promise<PageInventory> {
       }
     }
 
-    for (const item of images) {
-      if (item.sourceUrl !== item.url) continue
-      try {
-        const response = await fetch(item.url, {
-          cache: "only-if-cached",
-          mode: "same-origin",
-          credentials: "include",
-        })
-        if (!response.ok)
-          throw new Error(`cache returned HTTP ${response.status}`)
-        item.cacheMimeType =
-          response.headers.get("content-type") || "application/octet-stream"
-        item.cacheData = toBase64(await response.arrayBuffer())
-      } catch (error) {
-        item.cacheError = error instanceof Error ? error.message : String(error)
-      }
-    }
+    const readCacheOnly = (item: ImageCandidate) =>
+      new Promise<void>((resolve) => {
+        const channel = `mozeidon-cache-${Date.now()}-${Math.random()}`
+        const timeout = setTimeout(() => {
+          window.removeEventListener("message", onMessage)
+          item.cacheError = "page did not return a cache-only response in time"
+          resolve()
+        }, 3000)
+        const onMessage = (event: MessageEvent) => {
+          const result = event.data as {
+            channel?: string
+            data?: string
+            error?: string
+            mimeType?: string
+          }
+          if (result?.channel !== channel) return
+          clearTimeout(timeout)
+          window.removeEventListener("message", onMessage)
+          if (result.error) {
+            item.cacheError = result.error
+          } else if (result.data && result.mimeType) {
+            item.cacheData = result.data
+            item.cacheMimeType = result.mimeType
+          } else {
+            item.cacheError = "page returned no cache-only image bytes"
+          }
+          resolve()
+        }
+        window.addEventListener("message", onMessage)
+        const code = `(() => {
+          const channel = ${JSON.stringify(channel)};
+          const url = ${JSON.stringify(item.url)};
+          window.fetch(url, {
+            cache: "only-if-cached",
+            mode: "same-origin",
+            credentials: "include",
+          }).then((response) => {
+            if (!response.ok) throw new Error("cache returned HTTP " + response.status);
+            const mimeType = response.headers.get("content-type") || "application/octet-stream";
+            return response.arrayBuffer().then((buffer) => ({ buffer, mimeType }));
+          }).then(({ buffer, mimeType }) => {
+            const bytes = new Uint8Array(buffer);
+            let binary = "";
+            for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+              binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+            }
+            window.postMessage({ channel, data: btoa(binary), mimeType }, "*");
+          }).catch((error) => {
+            window.postMessage({ channel, error: error instanceof Error ? error.message : String(error) }, "*");
+          });
+        })()`
+        try {
+          window.eval(code)
+        } catch (error) {
+          clearTimeout(timeout)
+          window.removeEventListener("message", onMessage)
+          item.cacheError =
+            error instanceof Error ? error.message : String(error)
+          resolve()
+        }
+      })
+    const cacheReads = images
+      .filter((item) => item.sourceUrl === item.url)
+      .map(readCacheOnly)
+    return Promise.all(cacheReads).then(() => ({
+      title: document.title,
+      url: location.href,
+      images,
+    }))
   }
 
-  return { title: document.title, url: location.href, images }
+  return Promise.resolve({ title: document.title, url: location.href, images })
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -751,6 +790,10 @@ export async function getTabImages(port: Port, { args }: Command) {
     await delay(10)
     return port.postMessage(Response.end())
   } catch (error) {
+    if (error instanceof Error && error.stack) {
+      console.error("tabs images failed", error.stack)
+      return handleError(new Error(error.stack), port)
+    }
     return handleError(error, port)
   }
 }
