@@ -3,7 +3,7 @@
 ## Behavior
 
 - `tabs load <window:tab>` reloads a discarded tab without activating it. `--wait` waits for `status: complete`; `--timeout` defaults to `30s` and fails loudly if loading does not finish.
-- `tabs screenshot <window:tab> --out <file.png>` calls Firefox `tabs.captureTab(tabId, {format: "png"})`, sends base64 PNG bytes over the existing message path, validates/decodes them in Go, and writes the file. It does not activate the tab. `<all_urls>` is required by Firefox's `tabs.captureTab()` API ([Mozilla documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab)).
+- `tabs screenshot <window:tab> --enable --out <file.png>` is an opt-in fallback. It calls `tabs.warmup(tabId)` when available, then `tabs.captureTab(tabId, {format: "png"})`, sends base64 PNG bytes over the existing message path, validates/decodes them in Go, and writes the file. It does not activate the tab. Prefer `tabs images` for asset bytes; see `docs/tabs-images-notes.md` for the warrant, gate, and warmup/capture footprint. `<all_urls>` is required by Firefox's `tabs.captureTab()` API ([Mozilla documentation](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab)).
 - On Firefox 161.0.1, background capture returned the requested inactive tab's own rendered page. The E2E fixture used different top-left page colors for the active (`#f5f7fa`) and background (`#162447`) pages; both PNGs decoded, were nonblank, and matched their respective colors at 1366x682. The final `tabs get` check confirmed the background tab remained inactive.
 - A discarded tab must be loaded before content or screenshot capture. Video capture remains a follow-up.
 

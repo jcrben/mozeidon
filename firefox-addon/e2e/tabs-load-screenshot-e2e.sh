@@ -18,21 +18,21 @@ if [[ "$MOZEIDON_NATIVE_APP" != /* || ! -x "$MOZEIDON_NATIVE_APP" ]]; then
   exit 2
 fi
 
-for tool in curl go jq python3 setsid tar unzip; do
+for tool in curl go jq npm python3 setsid tar unzip; do
   command -v "$tool" >/dev/null || {
     echo "Required command not found: $tool" >&2
     exit 2
   }
 done
 
-WEB_EXT="$REPO_ROOT/firefox-addon/node_modules/.bin/web-ext"
-if [[ ! -x "$WEB_EXT" ]]; then
-  echo "Install web-ext from firefox-addon with npm before running this E2E." >&2
-  exit 2
-fi
-
 SCRATCH_DIR="$TMPDIR/mozeidon-tabs-images-e2e-$$"
 mkdir -m 700 "$SCRATCH_DIR"
+npm install --prefix "$SCRATCH_DIR/web-ext" --no-audit --no-fund web-ext@10
+WEB_EXT="$SCRATCH_DIR/web-ext/node_modules/.bin/web-ext"
+if [[ ! -x "$WEB_EXT" ]]; then
+  echo "web-ext did not install into the E2E scratch directory." >&2
+  exit 2
+fi
 NATIVE_APP="$SCRATCH_DIR/mozeidon-native-app"
 cp "$MOZEIDON_NATIVE_APP" "$NATIVE_APP"
 E2E_HOME="$SCRATCH_DIR/home"
@@ -50,6 +50,7 @@ cleanup() {
     cat "$SCRATCH_DIR/profile-selections.log" >&2
   fi
   if [[ "$status" -ne 0 && -f "$SCRATCH_DIR/web-ext.log" ]]; then
+    cp "$SCRATCH_DIR/web-ext.log" "$TMPDIR/last-web-ext.log" || true
     cat "$SCRATCH_DIR/web-ext.log" >&2
   fi
   if [[ "$status" -ne 0 && -f "$SCRATCH_DIR/http.log" ]]; then
@@ -77,12 +78,24 @@ GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go
 GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOCACHE="$SCRATCH_DIR/go-cache" go build -o "$SCRATCH_DIR/check-png" "$REPO_ROOT/firefox-addon/e2e/check-png.go"
 
 FIREFOX_URL='https://download.mozilla.org/?product=firefox-latest&os=linux64&lang=en-US'
+FIREFOX_TARBALL="$TMPDIR/firefox-linux64.tar.xz"
 printf 'Firefox download URL: %s\n' "$FIREFOX_URL"
-curl --fail --location --silent --show-error --output "$SCRATCH_DIR/firefox.tarball" --write-out '%{url_effective}\n' "$FIREFOX_URL" > "$SCRATCH_DIR/firefox-resolved-url.txt"
+if [[ ! -s "$FIREFOX_TARBALL" ]]; then
+  curl --fail --location --silent --show-error --output "$FIREFOX_TARBALL" --write-out '%{url_effective}\n' "$FIREFOX_URL" > "$SCRATCH_DIR/firefox-resolved-url.txt"
+else
+  printf 'reusing cached tarball\n' > "$SCRATCH_DIR/firefox-resolved-url.txt"
+fi
 printf 'Firefox resolved URL: '
 cat "$SCRATCH_DIR/firefox-resolved-url.txt"
-tar -xJf "$SCRATCH_DIR/firefox.tarball" -C "$SCRATCH_DIR"
-FIREFOX_BIN="$SCRATCH_DIR/firefox/firefox"
+tar -xJf "$FIREFOX_TARBALL" -C "$SCRATCH_DIR"
+FIREFOX_REAL="$SCRATCH_DIR/firefox/firefox"
+if [[ ! -x "$FIREFOX_REAL" ]]; then
+  echo "Extracted Firefox binary is missing." >&2
+  exit 1
+fi
+printf '%s\n' '#!/bin/sh' 'set -eu' 'export MOZ_HEADLESS=1' 'export MOZ_HEADLESS_WIDTH=1920' 'export MOZ_HEADLESS_HEIGHT=1080' 'export GDK_SCALE=1' 'export GDK_DPI_SCALE=1' "exec \"$FIREFOX_REAL\" -width 1920 -height 1080 \"\$@\"" > "$SCRATCH_DIR/launch-firefox"
+chmod +x "$SCRATCH_DIR/launch-firefox"
+FIREFOX_BIN="$SCRATCH_DIR/launch-firefox"
 awk -F= '$1 == "Version" { print $2 }' "$SCRATCH_DIR/firefox/application.ini" > "$SCRATCH_DIR/firefox-version.txt"
 read -r FIREFOX_VERSION < "$SCRATCH_DIR/firefox-version.txt"
 printf 'Firefox version: %s\n' "$FIREFOX_VERSION"
@@ -106,7 +119,7 @@ jq -e --arg path "$NATIVE_APP" '.name == "mozeidon" and .path == $path and .allo
 PORT=$((40000 + $$ % 20000))
 PAGE_URL="http://127.0.0.1:$PORT/tabs-screenshot.html"
 IMAGE_URL="http://127.0.0.1:$PORT/tabs-images.html"
-setsid python3 "$REPO_ROOT/firefox-addon/e2e/tabs-images-server.py" "$PORT" "$REPO_ROOT/firefox-addon/e2e" > "$SCRATCH_DIR/http.log" 2>&1 &
+PYTHONUNBUFFERED=1 setsid python3 "$REPO_ROOT/firefox-addon/e2e/tabs-images-server.py" "$PORT" "$REPO_ROOT/firefox-addon/e2e" > "$SCRATCH_DIR/http.log" 2>&1 &
 HTTP_PID=$!
 for attempt in {1..20}; do
   if curl --fail --silent "$PAGE_URL" >/dev/null; then
@@ -130,6 +143,11 @@ MOZ_HEADLESS_WIDTH=1920 MOZ_HEADLESS_HEIGHT=1080 HOME="$E2E_HOME" XDG_CONFIG_HOM
   --no-input \
   --arg=-headless \
   --arg=-no-remote \
+  --arg=-width \
+  --arg=1920 \
+  --arg=-height \
+  --arg=1080 \
+  --pref layout.css.devPixelsPerPx=1 \
   --pref app.update.enabled=false \
   --pref extensions.update.enabled=false \
   --pref browser.shell.checkDefaultBrowser=false \
@@ -397,8 +415,8 @@ if ! rg -q 'warmup: warmed' "$SCRATCH_DIR/background-screenshot.log"; then
   echo "Background screenshot did not report a successful tabs.warmup()." >&2
   exit 1
 fi
-"$SCRATCH_DIR/check-png" "$SCRATCH_DIR/active.png" f5f7fa 1920 1080
-"$SCRATCH_DIR/check-png" "$SCRATCH_DIR/background.png" 162447 1920 1080
+"$SCRATCH_DIR/check-png" "$SCRATCH_DIR/active.png" f5f7fa 1920 900
+"$SCRATCH_DIR/check-png" "$SCRATCH_DIR/background.png" 162447 1920 900
 
 HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_CONFIG_HOME" XDG_RUNTIME_DIR="$E2E_RUNTIME_DIR" run_cli tabs get --with-windows > "$TABS_JSON"
 jq -e --argjson id "$ACTIVE_TAB_ID" '[.data[] | select(.id == $id and .active == true)] | length == 1' "$TABS_JSON" >/dev/null

@@ -38,7 +38,7 @@ func main() {
 		}
 	}
 	firstR, firstG, firstB, firstA := image.At(bounds.Min.X, bounds.Min.Y).RGBA()
-	if len(os.Args) == 3 {
+	if len(os.Args) >= 3 {
 		expected, err := strconv.ParseUint(strings.TrimPrefix(os.Args[2], "#"), 16, 24)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "invalid expected corner color %q: %v\n", os.Args[2], err)

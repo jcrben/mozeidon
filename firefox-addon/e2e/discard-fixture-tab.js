@@ -11,7 +11,20 @@
       return
     }
     fixtureTabsCreated = true
-    await browser.windows.update(sourceTab.windowId, { width: 1920, height: 1080 })
+    async function sizeDesktopWindow() {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await browser.windows.update(sourceTab.windowId, {
+          state: "normal",
+          left: 0,
+          top: 0,
+          width: 1920,
+          height: 1080,
+        })
+        const sized = await browser.windows.get(sourceTab.windowId)
+        if (sized.width === 1920 && sized.height === 1080) return
+      }
+    }
+    await sizeDesktopWindow()
 
     const targetUrl = new URL("/tabs-screenshot.html?background=1", sourceTab.url)
     const targetTab = await browser.tabs.create({
@@ -49,6 +62,7 @@
         url: imageUrl.toString(),
       })
     }
+    await sizeDesktopWindow()
   }
 
   browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

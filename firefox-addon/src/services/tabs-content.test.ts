@@ -44,6 +44,9 @@ vi.mock("webextension-polyfill", () => ({
         addListener: addUpdatedListener,
         removeListener: removeUpdatedListener,
       },
+      onRemoved: {
+        addListener: vi.fn(),
+      },
     },
     scripting: { executeScript },
   },

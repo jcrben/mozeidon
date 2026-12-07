@@ -224,6 +224,13 @@ mozeidon tabs content 1:100
 mozeidon tabs content 1:100 --format html
 ```
 
+Save images a tab already loaded (no second download by default), or an opted-in screenshot:
+
+```bash
+mozeidon tabs images 1:100 --out-dir ./tab-images
+mozeidon tabs screenshot 1:100 --enable --out /tmp/tab.png
+```
+
 ### Customized tabs output with a pipe into ``fzf``
 
 If you've installed [fzf](https://github.com/junegunn/fzf) you can use it as a kind of UI for mozeidon CLI.

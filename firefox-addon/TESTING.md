@@ -53,7 +53,7 @@ MOZEIDON_NATIVE_APP=/scratch/mozeidon-native-app ./firefox-addon/e2e/tabs-conten
 
 The script builds the CLI from this checkout, downloads the current official Mozilla Linux
 Firefox tarball, installs `web-ext` into scratch, and temporarily loads the contents of the
-built `firefox-addon/dist/mozeidon-firefox-4.1.xpi`. Firefox runs headless with a temporary
+built `firefox-addon/dist/mozeidon-firefox-4.4.xpi`. Firefox runs headless with a temporary
 profile and a scratch `HOME`, `XDG_CONFIG_HOME`, and `XDG_RUNTIME_DIR`. The only page served
 is `firefox-addon/e2e/tabs-content.html`, bound to `127.0.0.1`.
 

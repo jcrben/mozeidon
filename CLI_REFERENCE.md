@@ -213,31 +213,51 @@ Load a discarded tab without activating it. Loaded tabs are left alone.
 
 **Usage:**
 ```bash
-mozeidon tabs load <windowId>:<tabId> [--wait] [--timeout duration]
+mozeidon tabs load <windowId>:<tabId> [--wait] [--timeout duration] [--reload]
 ```
 
-`--wait` waits for Firefox to report `status: complete`. `--timeout` sets the maximum wait (default `30s`); a timeout is an error.
+`--wait` waits for Firefox to report `status: complete`. `--timeout` sets the maximum wait (default `30s`); a timeout is an error. `--reload` reloads an already-loaded tab (used after `tabs images --arm` so the stream filter can copy image responses).
 
 ```bash
 mozeidon tabs load 1:100
 mozeidon tabs load 1:100 --wait --timeout 45s
+mozeidon tabs load 1:100 --reload --wait
+```
+
+---
+
+### `tabs images`
+
+Save images a tab has already loaded, without activating it and without a second download by default. Writes files plus `manifest.json`.
+
+**Usage:**
+```bash
+mozeidon tabs images <windowId>:<tabId> [--out-dir DIR] [--list-only] [--min-size N] [--arm] [--allow-refetch]
+```
+
+`--arm` installs a StreamFilter for that tab's next image responses (zero extra requests); follow with `tabs load --reload`. `--allow-refetch` is the only path that issues a new network request (`refetched: true` in the manifest). See `docs/tabs-images-notes.md`.
+
+```bash
+mozeidon tabs images 1:100 --out-dir ./tab-images
+mozeidon tabs images 1:100 --arm
+mozeidon tabs images 1:100 --list-only
 ```
 
 ---
 
 ### `tabs screenshot`
 
-Save a tab screenshot as a PNG without activating the tab.
+Opt-in fallback: save a tab screenshot as a PNG without activating the tab. Prefer `tabs images` for asset bytes. Requires `--enable` after reviewing when a screenshot is warranted (`docs/tabs-images-notes.md`).
 
 **Usage:**
 ```bash
-mozeidon tabs screenshot <windowId>:<tabId> --out <file.png>
+mozeidon tabs screenshot <windowId>:<tabId> --enable --out <file.png>
 ```
 
-The command requires `--out`. It checks that Firefox returned a decodable, nonblank PNG before writing the file. If Firefox cannot capture a tab, or returns a uniform image for an inactive tab, the command fails with an error and writes no file.
+The command requires `--out` and `--enable`. It calls `tabs.warmup()` when available, then `captureTab`. It checks that Firefox returned a decodable, nonblank PNG before writing the file. If Firefox cannot capture a tab, or returns a uniform image for an inactive tab, the command fails with an error and writes no file.
 
 ```bash
-mozeidon tabs screenshot 1:100 --out /tmp/tab.png
+mozeidon tabs screenshot 1:100 --enable --out /tmp/tab.png
 ```
 
 ---
