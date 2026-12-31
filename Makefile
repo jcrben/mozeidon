@@ -20,7 +20,7 @@ bx-cli:
 	go -C cli build -mod=readonly -trimpath -o ../bx-dist/bx-browser ./cmd/bx-browser
 
 bx-browser:
-	mise exec node@$(strip $(file <firefox-addon/.nvmrc)) -- node scripts/build-browser.mjs
+	mise exec go@1.27.5 node@$(strip $(file <firefox-addon/.nvmrc)) -- node scripts/build-browser.mjs
 
 bx-test: test-cli
 	mise -C firefox-addon exec node@$(strip $(file <firefox-addon/.nvmrc)) -- node node_modules/vitest/vitest.mjs run

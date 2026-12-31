@@ -21,16 +21,20 @@ bx browser tab read REF --json
 
 Use the repository's Go module (`cli/go.mod`), GNU Make and Linux. `make bx-cli` compiles only `bx-dist/bx-browser`. Run it from a clean, pinned deployment worktree and expose that binary to `bx` via the managed PATH link. Do not point the installed command at the development checkout. The CLI needs no Node runtime at use time.
 
-`make bx-browser` builds the same binary plus `bx-dist/firefox.xpi`, `bx-dist/chrome.zip` and `SHA256SUMS`. It requires mise, Node as pinned in the two `.nvmrc` files, npm, zip and unzip. It uses fresh locked installs in a temporary directory and copies the shared Firefox source into the temporary Chrome build. It does not use a stale `chrome-addon/src`, edit profiles, install extensions, or register native hosts. The Firefox BX package deliberately excludes the two network interception grants used by the optional image-capture work; it has the same permission set as 4.3. The Chrome package uses its MV3 manifest. Installing or replacing either extension requires separate approval. Do not publish binaries or user-specific configuration with the source.
+`make bx-browser` builds the same binary plus `bx-dist/firefox.xpi`, `bx-dist/chrome.zip` and `SHA256SUMS`. It requires mise with Go 1.27.5 and Node as pinned in the two `.nvmrc` files, npm, zip and unzip. It uses fresh locked installs in a temporary directory and copies the shared Firefox source into the temporary Chrome build. It does not use a stale `chrome-addon/src`, edit profiles, install extensions, or register native hosts. The Firefox BX package deliberately excludes the two network interception grants used by the optional image-capture work; it has the same permission set as 4.3. The Chrome package uses its MV3 manifest. Installing or replacing either extension requires separate approval. Do not publish binaries or user-specific configuration with the source.
 
 The local Linux CI job runs offline from a clean source copy. On a trusted runner with absolute `MISE_DATA_DIR` and `GOPATH` exported, install the pinned Node via mise and prepare dependencies before the first run and after lockfile changes:
 
-```sh
+```bash
+set -eu
 go -C cli mod download
-npm_config_cache="${MISE_DATA_DIR:?set MISE_DATA_DIR}/ci-local/mozeidon/npm" make bx-browser
+for addon in firefox-addon chrome-addon; do
+  mise -C "$addon" exec "node@$(<"$addon/.nvmrc")" -- npm ci \
+    --cache "$MISE_DATA_DIR/ci-local/mozeidon/npm" --ignore-scripts --no-audit --no-fund
+done
 ```
 
-Preparation fetches locked dependencies and builds the distributions. Reserve this npm cache for this project. CI copies its content cache to job scratch, uses the preloaded Go module cache, and refuses missing dependencies. It runs the Go and extension suites, vets the reader, builds both packages and checks digests. Real-browser verification below is separate and requires explicit test binaries.
+Run preparation in a clean checkout: it installs locked dependencies in each add-on directory. Pass `--cache` directly so local environment configuration cannot redirect the install. Reserve this npm cache for this project. CI copies its content cache to job scratch, uses the preloaded Go module cache, and refuses missing dependencies. It runs the Go and extension suites, vets the reader, builds both packages and checks digests. Real-browser verification below is separate and requires explicit test binaries.
 
 The native messaging application must be registered as `mozeidon` for the installed extension ID and the correct browser profile. Chrome unpacked-extension IDs depend on the install path; do not borrow an unrelated allowlist entry. Use Developer Edition for this fork's Firefox experiment. The 4.5 extension replies to the `bx-tab-info`, `bx-tab-list`, `bx-tab-read` commands. Older builds that only implement `get-tabs` and `get-tab-content` cannot attest eligible tab context and are refused. Do not substitute the old CLI, enable a debugging port, or grant broader access on failure.
 
