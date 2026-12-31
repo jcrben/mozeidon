@@ -35,8 +35,20 @@ async function getOrCreateProfile({
   // Storage is isolated per profile
   const stored = await browser.storage.local.get(PROFILE_STORAGE_KEY)
 
-  if (stored.mozeidon_profile_id) {
-    return stored as StoredProfile
+  if (Object.prototype.hasOwnProperty.call(stored, PROFILE_STORAGE_KEY)) {
+    const profile = stored[PROFILE_STORAGE_KEY] as StoredProfile
+    if (
+      !profile ||
+      typeof profile.id !== "string" ||
+      !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(profile.id) ||
+      typeof profile.name !== "string" ||
+      typeof profile.alias !== "string" ||
+      typeof profile.commandAlias !== "string" ||
+      !Number.isSafeInteger(profile.rank)
+    ) {
+      throw new Error("Invalid stored profile; repair the add-on registration")
+    }
+    return profile
   }
 
   // First time in this profile - generate new UUID

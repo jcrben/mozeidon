@@ -3,6 +3,7 @@ import { handler } from "./handler"
 import { register } from "./services/registration"
 import { log } from "./logger"
 import { Payload } from "./models/payload"
+import { CommandName } from "./models/command"
 import { delay } from "./utils"
 import browser from "webextension-polyfill"
 
@@ -16,11 +17,16 @@ register(port).then((registration) => {
 
 function listen(port: browser.Runtime.Port) {
   port.onMessage.addListener((payload: Payload) => {
-    log(
-      `[${ADDON_NAME}] Got message from native application: ${JSON.stringify(payload)}`
-    )
-
     const { payload: command } = payload
+    if (
+      command?.command !== CommandName.BX_TAB_INFO &&
+      command?.command !== CommandName.BX_TAB_LIST &&
+      command?.command !== CommandName.BX_TAB_READ
+    ) {
+      log(
+        `[${ADDON_NAME}] Got message from native application: ${JSON.stringify(payload)}`
+      )
+    }
     handler(port, command)
   })
 

@@ -23,9 +23,16 @@ import { updateProfiles } from "./services/profiles"
 import { getGroups, moveGroup, updateGroup } from "./services/groups"
 import { getWindows } from "./services/windows"
 import { armTabImageCapture, getTabImages } from "./services/tabs-images"
+import { bxTabInfo, bxTabList, bxTabRead } from "./services/bx-tabs"
 
 export async function handler(port: Port, cmd: Command) {
   switch (cmd.command) {
+    case CommandName.BX_TAB_INFO:
+      return await bxTabInfo(port, cmd)
+    case CommandName.BX_TAB_LIST:
+      return await bxTabList(port, cmd)
+    case CommandName.BX_TAB_READ:
+      return await bxTabRead(port, cmd)
     case CommandName.GET_TABS:
       return await getTabs(port, cmd)
     case CommandName.GET_TAB_CONTENT:

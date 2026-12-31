@@ -1,0 +1,30 @@
+# Local Linux runner. See docs/BX_BROWSER.md for offline cache preparation.
+variables:
+  CI_LOCAL_FULL_TARGET_SECONDS: "300"
+  CI_LOCAL_FULL_CEILING_SECONDS: "600"
+
+bx-browser:
+  stage: test
+  variables:
+    CI_LOCAL: host
+    CI_LOCAL_REQUIRED_HOST_ENV: "MISE_DATA_DIR GOPATH"
+  script:
+    - |
+      set -eu
+      export GOPROXY=off GOTOOLCHAIN=local MISE_OFFLINE=1 MISE_AUTO_INSTALL=0
+      export npm_config_offline=true npm_config_cache="$TMPDIR/npm"
+      cache="$MISE_DATA_DIR/ci-local/mozeidon/npm/_cacache"
+      if [ ! -d "$cache" ]; then
+        printf '%s\n' 'Missing offline npm cache; follow docs/BX_BROWSER.md to prepare this runner.' >&2
+        exit 1
+      fi
+      mkdir "$npm_config_cache" "$TMPDIR/source"
+      cp -R "$cache" "$npm_config_cache/"
+      cp -R Makefile cli firefox-addon chrome-addon scripts "$TMPDIR/source/"
+      cd "$TMPDIR/source"
+      mise -C firefox-addon exec "node@$(<firefox-addon/.nvmrc)" -- npm ci --ignore-scripts --no-audit --no-fund
+      make bx-test
+      go -C cli vet ./cmd/bx-browser ./internal/tabwire
+      make bx-browser
+      cd bx-dist
+      sha256sum --check SHA256SUMS

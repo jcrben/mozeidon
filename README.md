@@ -4,6 +4,7 @@ TLDR;
 - Handle your tabs, groups, bookmarks and history from outside of your web-browsers.
 - [🤓 Install of the mozeidon cli](https://github.com/egovelox/mozeidon?tab=readme-ov-file#installation)
 - [📖 CLI Reference Documentation](CLI_REFERENCE.md)
+- [BX Browser: find and read existing Firefox and Chrome tabs](docs/BX_BROWSER.md) — separate read-only CLI and 4.5 add-ons.
 - [✨ Desktop applications based on mozeidon CLI](https://github.com/egovelox/mozeidon/tree/main?tab=readme-ov-file#desktop-applications-based-on-mozeidon-cli)
 
 ## Intro
